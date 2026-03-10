@@ -1,0 +1,15 @@
+{
+  "name": "zene-sdk",
+  "version": "0.2.0",
+  "description": "Sign in with Zene — on-chain identity for any app",
+  "main": "dist/zene-sdk.js",
+  "files": ["dist/"],
+  "keywords": ["zene", "auth", "passkey", "web3", "identity", "avalanche", "webauthn"],
+  "author": "Zene Network",
+  "license": "MIT",
+  "homepage": "https://zene.network",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/zene-network/zene-sdk.git"
+  }
+}
