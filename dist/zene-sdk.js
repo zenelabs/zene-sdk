@@ -1,30 +1,36 @@
 /**
- * Zene SDK v0.2.0
+ * Zene SDK v0.4.0
  * Sign in with Zene — on-chain identity for any app
  * https://zene.network
  *
  * Usage:
- *   <script src="https://cdn.jsdelivr.net/gh/zene-network/zene-sdk/dist/zene-sdk.js"></script>
+ *   <script src="https://cdn.jsdelivr.net/gh/zene-network/zene-sdk@latest/dist/zene-sdk.js"></script>
  *   <script>
- *     Zene.init({ appName: 'My App' });
+ *     Zene.init({
+ *       appName: 'My App',
+ *       onSignIn: '/profile',         // redirect after sign-in (string)
+ *       // OR: onSignIn: (user) => {} // callback (function)
+ *       // OR: onSignIn: { callback: fn, redirect: '/profile' } // both
+ *       overlay: true,                // true (default) = SDK shows UI; false = headless
+ *     });
  *     // then call Zene.signIn() on button click
  *   </script>
  */
 (function(global) {
   'use strict';
 
-  const VERSION = '0.3.0';
+  const VERSION = '0.4.0';
   const DEFAULT_AUTH_URL = 'https://zene.network';
   const SIGNIN_PATH = '/auth/signin';
   const ICON_URL = 'https://zene.network/icon-teal-hires.png';
   const POPUP_WIDTH = 420;
+  const POPUP_HEIGHT = 600;
   const FUJI_RPC = 'https://api.avax-test.network/ext/bc/C/rpc';
   const REGISTRY_ADDRESS = '0x8C44d507C71Fa29E7eD15Ac36678F247ad5516CF';
   const RESOLVE_SELECTOR = '0x5c23bdf5';
   const ARWEAVE_SIGNIN_URL = 'https://node1.irys.xyz/kDRgb85nkNFZ1D-dh894NScXqQ0s-RZg4WUX8qX8Qg0';
 
   // ============ On-chain resolve ============
-  // Ask auth server to resolve credentialId → address on-chain
   async function resolveOnChain(credentialId) {
     const res = await fetch(DEFAULT_AUTH_URL + '/auth/resolve', {
       method: 'POST',
@@ -35,7 +41,6 @@
     const data = await res.json();
     return data.address && data.address !== '0x0000000000000000000000000000000000000000' ? data.address : null;
   }
-  const POPUP_HEIGHT = 600;
 
   // ============ Styles ============
 
@@ -146,10 +151,11 @@
     authUrl: DEFAULT_AUTH_URL,
     appName: '',
     storage: 'session',  // 'session' | 'local'
-    onSignIn: null,
+    onSignIn: null,       // v0.4: string (redirect), function (callback), or { callback, redirect }
     onSignOut: null,
     onError: null,
     gate: false,
+    overlay: true,        // v0.4: true = SDK shows UI; false = headless (no overlay)
   };
   let currentUser = null;
   let overlayEl = null;
@@ -177,17 +183,16 @@
     const store = getStore();
     store.setItem('zene_address', address);
     store.setItem('zene_token', token || '');
+    // Also save as zene_user JSON for easy access
+    store.setItem('zene_user', JSON.stringify({ address, token: token || '' }));
   }
 
   function clearUser() {
     const store = getStore();
-    store.removeItem('zene_address');
-    store.removeItem('zene_token');
-    // Clean both just in case storage type changed
-    sessionStorage.removeItem('zene_address');
-    sessionStorage.removeItem('zene_token');
-    localStorage.removeItem('zene_address');
-    localStorage.removeItem('zene_token');
+    ['zene_address', 'zene_token', 'zene_user'].forEach(k => {
+      sessionStorage.removeItem(k);
+      localStorage.removeItem(k);
+    });
   }
 
   function restoreUser() {
@@ -218,7 +223,6 @@
 
   function getSigninUrl(method) {
     let returnTo = window.location.href.split('?')[0] + '?zene_callback=1';
-    // If in Telegram, redirect back to the bot after auth
     if (isTelegram && config.telegramBot) {
       returnTo = 'https://t.me/' + config.telegramBot;
     }
@@ -227,6 +231,36 @@
     if (config.appName) url += '&app=' + encodeURIComponent(config.appName);
     if (method) url += '&method=' + method;
     return url;
+  }
+
+  // ============ onSignIn handler (v0.4) ============
+
+  function handleOnSignIn(user) {
+    const handler = config.onSignIn;
+    if (!handler) return;
+
+    if (typeof handler === 'string') {
+      // Redirect to URL
+      window.location.href = handler;
+      return;
+    }
+
+    if (typeof handler === 'function') {
+      // Callback
+      handler(user);
+      return;
+    }
+
+    if (typeof handler === 'object') {
+      // { callback, redirect }
+      if (handler.callback && typeof handler.callback === 'function') {
+        handler.callback(user);
+      }
+      if (handler.redirect && typeof handler.redirect === 'string') {
+        // Small delay to let callback complete
+        setTimeout(() => { window.location.href = handler.redirect; }, 100);
+      }
+    }
   }
 
   // ============ Popup + postMessage ============
@@ -238,24 +272,18 @@
       url, 'zene-signin',
       `width=${POPUP_WIDTH},height=${POPUP_HEIGHT},left=${left},top=${top},scrollbars=yes`
     );
-
-    // Popup blocked? Fall back to new tab
     if (!popup || popup.closed) {
       window.open(url, '_blank');
       return null;
     }
-
     return popup;
   }
 
   function listenForPopupResult() {
     if (messageListener) window.removeEventListener('message', messageListener);
-
     messageListener = function(event) {
-      // Accept messages from auth server origin
       const authOrigin = new URL(config.authUrl).origin;
       if (event.origin !== authOrigin) return;
-
       const data = event.data;
       if (data?.type === 'zene-auth-result' && data.address) {
         completeSignIn(data.address, data.token);
@@ -265,13 +293,15 @@
         messageListener = null;
       }
     };
-
     window.addEventListener('message', messageListener);
   }
 
   // ============ UI ============
 
   function createOverlay() {
+    // In headless mode, never create overlay
+    if (!config.overlay) return;
+
     if (overlayEl) { overlayEl.remove(); overlayEl = null; }
     const badge = config.appName ? `<div class="zene-badge">→ ${config.appName}</div>` : '';
 
@@ -327,7 +357,6 @@
   function showSuccess(address) {
     const body = document.getElementById('zene-body');
     if (body) {
-      const short = address.slice(0, 6) + '...' + address.slice(-4);
       body.innerHTML = `
         <div class="zene-success">
           <div class="zene-check">✅</div>
@@ -376,8 +405,12 @@
     currentUser = { address, token };
     saveUser(address, token);
     dismissGate();
-    if (overlayEl) showSuccess(address);
-    if (config.onSignIn) config.onSignIn(currentUser);
+
+    // Only show success overlay if overlay mode is on
+    if (config.overlay && overlayEl) showSuccess(address);
+
+    // v0.4: handle onSignIn (redirect / callback / both)
+    handleOnSignIn(currentUser);
   }
 
   // ============ Callback Handler ============
@@ -397,7 +430,6 @@
     window.history.replaceState({}, '', url);
 
     if (address) {
-      // Clean up passkey partial state
       sessionStorage.removeItem('zene_passkey_address');
       sessionStorage.removeItem('zene_passkey_token');
       completeSignIn(address, token);
@@ -411,7 +443,6 @@
   function getRpId() {
     const hostname = window.location.hostname;
     if (hostname === 'localhost' || hostname === '127.0.0.1') return 'localhost';
-    // Extract root domain (last 2 parts)
     const parts = hostname.split('.');
     if (parts.length >= 2) return parts.slice(-2).join('.');
     return hostname;
@@ -421,7 +452,6 @@
     const authOrigin = new URL(config.authUrl).origin;
     const rpId = getRpId();
     const authHost = new URL(config.authUrl).hostname;
-    // Same origin, or both under same root domain
     const authRoot = authHost.split('.').slice(-2).join('.');
     return rpId === authRoot || window.location.origin === authOrigin;
   }
@@ -434,7 +464,12 @@
     init(opts = {}) {
       config = { ...config, ...opts };
       if (opts.authUrl) config.authUrl = opts.authUrl.replace(/\/$/, '');
-      injectStyles();
+
+      // v0.4: default overlay to true if not specified
+      if (opts.overlay === undefined) config.overlay = true;
+
+      // Only inject styles if overlay mode is on
+      if (config.overlay) injectStyles();
 
       // Check if returning from Arweave with identity hash
       const fragment = new URLSearchParams(window.location.hash.slice(1));
@@ -442,12 +477,10 @@
       if (arweaveHash) {
         const addr = sessionStorage.getItem('zene_passkey_address');
         console.log('[Zene] Returning from Arweave with hash:', arweaveHash);
-        // Clean fragment
         history.replaceState(null, '', window.location.pathname + window.location.search);
         if (addr) {
           Zene._registerHash(arweaveHash, addr);
         } else {
-          // No address — just complete with hash as placeholder
           completeSignIn(arweaveHash.slice(0, 42), '');
         }
         return Zene;
@@ -460,7 +493,8 @@
       const saved = restoreUser();
       if (saved) {
         currentUser = saved;
-        if (config.onSignIn) config.onSignIn(currentUser);
+        // v0.4: fire onSignIn for restored sessions too
+        handleOnSignIn(currentUser);
       }
 
       // Render gate if enabled and not signed in
@@ -471,13 +505,19 @@
       return Zene;
     },
 
+    /**
+     * Sign in with Zene.
+     * - If overlay: true (default), shows SDK modal UI
+     * - If overlay: false, runs headless — returns promise with user object
+     * @returns {Promise<{address: string, token: string}|undefined>}
+     */
     async signIn() {
       if (currentUser) {
-        if (config.onSignIn) config.onSignIn(currentUser);
-        return;
+        handleOnSignIn(currentUser);
+        return currentUser;
       }
 
-      // Telegram WebView: always redirect to external browser (both steps happen there)
+      // Telegram WebView: always redirect to external browser
       if (isTelegram) {
         const url = getSigninUrl();
         if (window.Telegram?.WebApp?.openLink) {
@@ -488,20 +528,27 @@
         return;
       }
 
-      // Unified flow: try passkey → check on-chain → sign in or register
+      // Same-origin passkey flow
       if (isSameOriginPasskey() && !isIframe) {
         try {
           await this._unifiedPasskey();
-          return;
+          return currentUser;
         } catch (e) {
           if (e.name === 'NotAllowedError') {
-            // User cancelled passkey — show registration modal
-            injectStyles();
-            createOverlay();
+            // User cancelled passkey
+            if (config.overlay) {
+              // Show registration modal
+              injectStyles();
+              createOverlay();
+            } else {
+              // Headless: throw so caller can handle
+              throw new Error('Passkey cancelled by user');
+            }
             return;
           }
-          // Other error — show as error
+          // Other error
           emitError(e.message);
+          if (!config.overlay) throw e;
         }
       } else {
         // Cross-origin: use popup
@@ -544,23 +591,18 @@
         });
       } catch (e) {
         console.log('[Zene] credentials.get() failed:', e.name, e.message);
-        if (e.name === 'NotAllowedError') throw e; // user cancelled
-        // No credential found — fall through to create
+        if (e.name === 'NotAllowedError') throw e;
         cred = null;
       }
 
       if (cred) {
-        // Got a credential — check on-chain
         console.log('[Zene] credentials.get() succeeded, credId:', cred.id);
         const address = await resolveOnChain(cred.id);
         console.log('[Zene] on-chain resolve:', address);
         if (address) {
-          // Existing user — sign in!
           completeSignIn(address, '');
           return;
         }
-        // Credential exists locally but not on-chain — need to register it
-        // Store credential ID for registration step
         sessionStorage.setItem('zene_passkey_credId', cred.id);
       }
 
@@ -612,24 +654,22 @@
           throw new Error(err.error || 'Registration failed');
         }
         const data = await verifyRes.json();
-        // Store partial — need Google step to complete
         sessionStorage.setItem('zene_passkey_address', data.address);
         sessionStorage.setItem('zene_passkey_token', data.token || '');
-        // Derive salt from credential ID for Arweave page
         const saltInput = new TextEncoder().encode(cred.id + ':zene-salt-v1');
         const saltHash = await crypto.subtle.digest('SHA-256', saltInput);
         const saltB64 = btoa(String.fromCharCode(...new Uint8Array(saltHash)));
         sessionStorage.setItem('zene_passkey_salt', saltB64);
       }
 
-      // Show Google step (step 2) — minimal modal
-      injectStyles();
+      // Show Google step — only if overlay mode
+      if (config.overlay) {
+        injectStyles();
+      }
       this._showGoogleStep();
     },
 
     _showGoogleStep() {
-      // Redirect to Arweave page for trustless Google auth
-      // Salt + return URL stored in sessionStorage (survives redirect)
       const salt = sessionStorage.getItem('zene_passkey_salt') || 'default-salt';
       const returnUrl = window.location.href.split('#')[0];
       sessionStorage.setItem('zene_arweave_return', returnUrl);
@@ -652,102 +692,15 @@
         completeSignIn(data.address || address, data.token || '');
       } catch (e) {
         console.error('[Zene] Registration failed:', e);
-        // Fallback: still sign in with the address from passkey
         completeSignIn(address, '');
       }
     },
 
-    async _testArweaveFlow() {
-      // Full test: create passkey → derive salt → open Arweave popup
-      try {
-        injectStyles();
-        const rpId = getRpId();
-        const cred = await navigator.credentials.create({
-          publicKey: {
-            challenge: crypto.getRandomValues(new Uint8Array(32)),
-            rp: { id: rpId, name: 'Zene' },
-            user: {
-              id: crypto.getRandomValues(new Uint8Array(16)),
-              name: 'zene-user-' + Date.now(),
-              displayName: 'Zene User',
-            },
-            pubKeyCredParams: [{ alg: -7, type: 'public-key' }],
-            authenticatorSelection: { authenticatorAttachment: /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) ? 'platform' : 'cross-platform', residentKey: 'preferred', userVerification: 'required' },
-          },
-        });
-        if (!cred) { emitError('Passkey creation cancelled'); return; }
-
-        // Derive salt from credential ID
-        const saltInput = new TextEncoder().encode(cred.id + ':zene-salt-v1');
-        const saltHash = await crypto.subtle.digest('SHA-256', saltInput);
-        const saltB64 = btoa(String.fromCharCode(...new Uint8Array(saltHash)));
-        sessionStorage.setItem('zene_passkey_salt', saltB64);
-        sessionStorage.setItem('zene_passkey_address', '0xTEST');
-
-        // Now open Arweave popup
-        this._showGoogleStep();
-      } catch (e) {
-        emitError(e.message);
-      }
-    },
-
-    async _passkeyAuth() {
-      const rpId = getRpId();
-      // Get login challenge from auth server
-      const optRes = await fetch(config.authUrl + '/auth/login/options', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ rpId }),
-      });
-      if (!optRes.ok) throw new Error('Auth server unavailable');
-      const opts = await optRes.json();
-
-      const b64decode = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
-      const b64encode = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-
-      // Use credentials.get() — authenticates with existing passkey
-      const assertion = await navigator.credentials.get({
-        publicKey: {
-          challenge: b64decode(opts.challenge),
-          rpId: rpId,
-          userVerification: 'preferred',
-          timeout: 60000,
-        },
-      });
-
-      // Verify with auth server
-      const verifyRes = await fetch(config.authUrl + '/auth/login/verify', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          id: assertion.id,
-          rawId: b64encode(assertion.rawId),
-          response: {
-            authenticatorData: b64encode(assertion.response.authenticatorData),
-            clientDataJSON: b64encode(assertion.response.clientDataJSON),
-            signature: b64encode(assertion.response.signature),
-            userHandle: assertion.response.userHandle ? b64encode(assertion.response.userHandle) : null,
-          },
-          type: assertion.type,
-        }),
-      });
-      if (!verifyRes.ok) {
-        const err = await verifyRes.json().catch(() => ({}));
-        throw new Error(err.error || 'Login failed');
-      }
-      const data = await verifyRes.json();
-      completeSignIn(data.address, data.token);
-    },
-
     _doPasskey() {
       showError('');
-
-      // Can we run passkey on this origin?
       if (isSameOriginPasskey() && !isIframe) {
-        // Same-origin: run WebAuthn directly in modal
         this._passkeyDirect();
       } else {
-        // Cross-origin or iframe: open popup/redirect to auth server
         this._passkeyPopup();
       }
     },
@@ -812,17 +765,20 @@
           throw new Error(err.error || 'Registration failed');
         }
         const data = await verifyRes.json();
-        // Step 1 done — store partial auth, unlock Google
         sessionStorage.setItem('zene_passkey_address', data.address);
         sessionStorage.setItem('zene_passkey_token', data.token || '');
         Zene._unlockGoogle(data.address);
       } catch (e) {
         if (e.name === 'NotAllowedError') {
-          createOverlay();
-          showError('Passkey cancelled');
+          if (config.overlay) {
+            createOverlay();
+            showError('Passkey cancelled');
+          }
         } else {
-          createOverlay();
-          showError(e.message || 'Passkey failed');
+          if (config.overlay) {
+            createOverlay();
+            showError(e.message || 'Passkey failed');
+          }
         }
         emitError(e.message);
       }
@@ -849,14 +805,12 @@
     },
 
     _doGoogleDirect() {
-      // Google OAuth — no passkey check needed (called from unified flow)
       const redirect = encodeURIComponent(window.location.href.split('?')[0] + '?zene_callback=1');
       window.location.href = config.authUrl + '/auth/google/start?redirect=' + redirect;
     },
 
     _doGoogle() {
       showError('');
-      // Check passkey was done first (legacy modal flow)
       const pkAddr = sessionStorage.getItem('zene_passkey_address');
       if (!pkAddr) {
         showError('Complete passkey first');
