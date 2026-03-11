@@ -40,8 +40,9 @@
     'zane-testnet-01': {
       name: 'Zane Testnet 01',
       chainId: 77701,
-      rpc: null, // Set at runtime — local or remote node
-      registry: null, // Not deployed yet
+      rpc: 'https://zane-rpc.claws.page/ext/bc/2QYmZSJwJY2BJGCNoHKphbdX1jR2nkkjNYP498tmm88CkYmRra/rpc',
+      registry: '0x549A60bbcC8110A5334ED7e435990378B00146d3',
+      staking: '0x35fC2677934cA9d27B8C9614c47D3f393E59e6f8',
       explorer: null,
       token: 'ZANE',
     },
