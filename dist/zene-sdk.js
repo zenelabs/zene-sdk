@@ -1,5 +1,5 @@
 /**
- * Zene SDK v0.4.0
+ * Zene SDK v0.5.0
  * Sign in with Zene — on-chain identity for any app
  * https://zene.network
  *
@@ -19,15 +19,34 @@
 (function(global) {
   'use strict';
 
-  const VERSION = '0.4.0';
+  const VERSION = '0.5.0';
   const DEFAULT_AUTH_URL = 'https://zene.network';
   const SIGNIN_PATH = '/auth/signin';
   const ICON_URL = 'https://zene.network/icon-teal-hires.png';
   const POPUP_WIDTH = 420;
   const POPUP_HEIGHT = 600;
-  const FUJI_RPC = 'https://api.avax-test.network/ext/bc/C/rpc';
-  const REGISTRY_ADDRESS = '0x8C44d507C71Fa29E7eD15Ac36678F247ad5516CF';
   const RESOLVE_SELECTOR = '0x5c23bdf5';
+
+  // ============ Network configs ============
+  const NETWORKS = {
+    'fuji': {
+      name: 'Avalanche Fuji Testnet',
+      chainId: 43113,
+      rpc: 'https://api.avax-test.network/ext/bc/C/rpc',
+      registry: '0x8C44d507C71Fa29E7eD15Ac36678F247ad5516CF',
+      explorer: 'https://testnet.snowtrace.io',
+      token: 'AVAX',
+    },
+    'zane-testnet-01': {
+      name: 'Zane Testnet 01',
+      chainId: 77701,
+      rpc: null, // Set at runtime — local or remote node
+      registry: null, // Not deployed yet
+      explorer: null,
+      token: 'ZANE',
+    },
+  };
+  let activeNetwork = NETWORKS['fuji'];
   const ARWEAVE_SIGNIN_URL = 'https://node1.irys.xyz/kDRgb85nkNFZ1D-dh894NScXqQ0s-RZg4WUX8qX8Qg0';
 
   // ============ On-chain resolve ============
@@ -35,7 +54,7 @@
     const res = await fetch(DEFAULT_AUTH_URL + '/auth/resolve', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ credentialId }),
+      body: JSON.stringify({ credentialId, network: activeNetwork.name }),
     });
     if (!res.ok) return null;
     const data = await res.json();
@@ -156,6 +175,7 @@
     onError: null,
     gate: false,
     overlay: true,        // v0.4: true = SDK shows UI; false = headless (no overlay)
+    network: 'fuji',      // v0.5: 'fuji' | 'zane-testnet-01'
   };
   let currentUser = null;
   let overlayEl = null;
@@ -468,6 +488,14 @@
       // v0.4: default overlay to true if not specified
       if (opts.overlay === undefined) config.overlay = true;
 
+      // v0.5: set active network
+      if (config.network && NETWORKS[config.network]) {
+        activeNetwork = { ...NETWORKS[config.network] };
+        // Allow overriding RPC for local/custom nodes
+        if (opts.rpc) activeNetwork.rpc = opts.rpc;
+        if (opts.registry) activeNetwork.registry = opts.registry;
+      }
+
       // Only inject styles if overlay mode is on
       if (config.overlay) injectStyles();
 
@@ -571,6 +599,8 @@
 
     getUser() { return currentUser; },
     isSignedIn() { return !!currentUser; },
+    getNetwork() { return { ...activeNetwork }; },
+    getNetworks() { return Object.keys(NETWORKS); },
 
     // ============ Internal Methods ============
 
