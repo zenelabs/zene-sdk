@@ -243,10 +243,8 @@
   }
 
   function getSigninUrl(method) {
+    // Always redirect back to the current page (works in Telegram WebView too)
     let returnTo = window.location.href.split('?')[0] + '?zene_callback=1';
-    if (isTelegram && config.telegramBot) {
-      returnTo = 'https://t.me/' + config.telegramBot;
-    }
     const redirect = encodeURIComponent(returnTo);
     let url = config.authUrl + SIGNIN_PATH + '?redirect=' + redirect;
     if (config.appName) url += '&app=' + encodeURIComponent(config.appName);
